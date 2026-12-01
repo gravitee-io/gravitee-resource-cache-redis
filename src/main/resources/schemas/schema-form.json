@@ -8,6 +8,24 @@
         "port": {
             "$ref": "#/gioExternalDefinitions/redisPort"
         },
+        "standalone": {
+            "type": "object",
+            "title": "Legacy standalone connection",
+            "description": "Connection from API definitions created before APIM 4.12. Used while Host and Port above keep their default values (localhost, 6379).",
+            "properties": {
+                "host": {
+                    "title": "Legacy host",
+                    "type": "string",
+                    "gioConfig": {
+                        "el": true
+                    }
+                },
+                "port": {
+                    "title": "Legacy port",
+                    "type": "integer"
+                }
+            }
+        },
         "password": {
             "$ref": "#/gioExternalDefinitions/redisPassword"
         },

@@ -19,10 +19,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.gravitee.el.TemplateEngine;
 import io.gravitee.el.spel.context.SecuredResolver;
+import io.gravitee.plugin.configurations.redis.RedisClientOptions;
 import io.gravitee.plugin.configurations.ssl.SslOptions;
 import io.gravitee.resource.api.AbstractConfigurableResource;
 import io.gravitee.resource.cache.redis.configuration.HostAndPort;
@@ -153,9 +155,7 @@ class RedisCacheResourceTest {
         assertThat(clientField.get(resource)).isNotNull();
 
         // Verify redisClientOptions is set
-        Field keyField = RedisCacheResource.class.getDeclaredField("redisClientOptions");
-        keyField.setAccessible(true);
-        assertThat(keyField.get(resource)).isNotNull();
+        assertThat(redisClientOptions(resource)).isNotNull();
 
         // Registry should have 1 entry
         assertThat(TestFactoryAccess.sharedClientCount()).isEqualTo(1);
@@ -164,7 +164,7 @@ class RedisCacheResourceTest {
 
         // Fields should be cleaned up after stop
         assertThat(clientField.get(resource)).isNull();
-        assertThat(keyField.get(resource)).isNull();
+        assertThat(redisClientOptions(resource)).isNull();
 
         // Registry should be empty (last reference released)
         assertThat(TestFactoryAccess.sharedClientCount()).isZero();
@@ -208,10 +208,7 @@ class RedisCacheResourceTest {
         RedisCacheResource resource = underTest(config);
         resource.start();
 
-        Field optionsField = RedisCacheResource.class.getDeclaredField("redisClientOptions");
-        optionsField.setAccessible(true);
-        io.gravitee.plugin.configurations.redis.RedisClientOptions options =
-            (io.gravitee.plugin.configurations.redis.RedisClientOptions) optionsField.get(resource);
+        RedisClientOptions options = redisClientOptions(resource);
         assertThat(options.getHost()).isEqualTo("redis.example.com");
         assertThat(options.getPort()).isEqualTo(6380);
         assertThat(options.isUseSsl()).isFalse();
@@ -229,10 +226,7 @@ class RedisCacheResourceTest {
         RedisCacheResource resource = underTest(config);
         resource.start();
 
-        Field optionsField = RedisCacheResource.class.getDeclaredField("redisClientOptions");
-        optionsField.setAccessible(true);
-        io.gravitee.plugin.configurations.redis.RedisClientOptions options =
-            (io.gravitee.plugin.configurations.redis.RedisClientOptions) optionsField.get(resource);
+        RedisClientOptions options = redisClientOptions(resource);
         assertThat(options.isUseSsl()).isTrue();
         assertThat(options.getHost()).isEqualTo("redis.example.com");
         assertThat(options.getPort()).isEqualTo(6380);
@@ -255,10 +249,7 @@ class RedisCacheResourceTest {
         RedisCacheResource resource = underTest(config);
         resource.start();
 
-        Field optionsField = RedisCacheResource.class.getDeclaredField("redisClientOptions");
-        optionsField.setAccessible(true);
-        io.gravitee.plugin.configurations.redis.RedisClientOptions options =
-            (io.gravitee.plugin.configurations.redis.RedisClientOptions) optionsField.get(resource);
+        RedisClientOptions options = redisClientOptions(resource);
         assertThat(options.getSentinel()).isNotNull();
         assertThat(options.getSentinel().isEnabled()).isTrue();
         assertThat(options.getSentinel().getMasterId()).isEqualTo("mymaster");
@@ -317,10 +308,7 @@ class RedisCacheResourceTest {
         );
         resource.start();
 
-        Field optionsField = RedisCacheResource.class.getDeclaredField("redisClientOptions");
-        optionsField.setAccessible(true);
-        io.gravitee.plugin.configurations.redis.RedisClientOptions options =
-            (io.gravitee.plugin.configurations.redis.RedisClientOptions) optionsField.get(resource);
+        RedisClientOptions options = redisClientOptions(resource);
         assertThat(options.getMaxPoolSize()).isEqualTo(42);
         assertThat(options.getMaxPoolWaiting()).isEqualTo(43);
         assertThat(options.getPoolCleanerInterval()).isEqualTo(44);
@@ -340,10 +328,7 @@ class RedisCacheResourceTest {
         RedisCacheResource resource = underTest(config);
         resource.start();
 
-        Field optionsField = RedisCacheResource.class.getDeclaredField("redisClientOptions");
-        optionsField.setAccessible(true);
-        io.gravitee.plugin.configurations.redis.RedisClientOptions options =
-            (io.gravitee.plugin.configurations.redis.RedisClientOptions) optionsField.get(resource);
+        RedisClientOptions options = redisClientOptions(resource);
         assertThat(options.getSsl()).isNotNull();
         assertThat(options.getSsl().isTrustAll()).isTrue();
         assertThat(options.getSsl().isHostnameVerifier()).isFalse();
@@ -363,10 +348,7 @@ class RedisCacheResourceTest {
         RedisCacheResource resource = underTest(config);
         resource.start();
 
-        Field optionsField = RedisCacheResource.class.getDeclaredField("redisClientOptions");
-        optionsField.setAccessible(true);
-        io.gravitee.plugin.configurations.redis.RedisClientOptions options =
-            (io.gravitee.plugin.configurations.redis.RedisClientOptions) optionsField.get(resource);
+        RedisClientOptions options = redisClientOptions(resource);
         assertThat(options.getSsl()).isNotNull();
         assertThat(options.getSsl().isTrustAll()).isFalse();
         assertThat(options.getSsl().isHostnameVerifier()).isTrue();
@@ -402,7 +384,7 @@ class RedisCacheResourceTest {
         String json =
             "{\"standalone\":{\"enabled\":true,\"host\":\"r.example\",\"port\":6380}," +
             "\"maxTotal\":50,\"password\":\"pw\",\"useSsl\":false}";
-        RedisCacheResourceConfiguration cfg = new ObjectMapper().readValue(json, RedisCacheResourceConfiguration.class);
+        RedisCacheResourceConfiguration cfg = readConfiguration(json);
 
         assertThat(cfg.getHost()).isEqualTo("r.example");
         assertThat(cfg.getPort()).isEqualTo(6380);
@@ -412,18 +394,156 @@ class RedisCacheResourceTest {
     }
 
     @Test
+    void should_keep_legacy_standalone_host_and_port_when_top_level_defaults_follow() throws Exception {
+        String json = "{\"standalone\":{\"enabled\":true,\"host\":\"r.example\",\"port\":6380},\"host\":\"localhost\",\"port\":6379}";
+        RedisCacheResourceConfiguration cfg = readConfiguration(json);
+
+        assertThat(cfg.getHost()).isEqualTo("r.example");
+        assertThat(cfg.getPort()).isEqualTo(6380);
+    }
+
+    @Test
+    void should_keep_legacy_standalone_host_and_port_when_top_level_defaults_precede() throws Exception {
+        String json = "{\"host\":\"localhost\",\"port\":6379,\"standalone\":{\"enabled\":true,\"host\":\"r.example\",\"port\":6380}}";
+        RedisCacheResourceConfiguration cfg = readConfiguration(json);
+
+        assertThat(cfg.getHost()).isEqualTo("r.example");
+        assertThat(cfg.getPort()).isEqualTo(6380);
+    }
+
+    @Test
+    void should_prefer_top_level_host_and_port_over_legacy_standalone_in_any_order() throws Exception {
+        for (String json : inBothOrders("\"host\":\"new.example\",\"port\":6390", "{\"host\":\"old.example\",\"port\":6380}")) {
+            RedisCacheResourceConfiguration cfg = readConfiguration(json);
+            assertThat(cfg.getHost()).as(json).isEqualTo("new.example");
+            assertThat(cfg.getPort()).as(json).isEqualTo(6390);
+        }
+    }
+
+    @Test
+    void should_resolve_legacy_standalone_host_and_port_independently() throws Exception {
+        String hostSet = "{\"standalone\":{\"host\":\"old.example\",\"port\":6380},\"host\":\"new.example\",\"port\":6379}";
+        String portSet = "{\"standalone\":{\"host\":\"old.example\",\"port\":6380},\"host\":\"localhost\",\"port\":6390}";
+
+        RedisCacheResourceConfiguration cfgHostSet = readConfiguration(hostSet);
+        assertThat(cfgHostSet.getHost()).isEqualTo("new.example");
+        assertThat(cfgHostSet.getPort()).isEqualTo(6380);
+
+        RedisCacheResourceConfiguration cfgPortSet = readConfiguration(portSet);
+        assertThat(cfgPortSet.getHost()).isEqualTo("old.example");
+        assertThat(cfgPortSet.getPort()).isEqualTo(6390);
+    }
+
+    @Test
+    void should_keep_top_level_defaults_without_legacy_standalone() throws Exception {
+        String json = "{\"host\":\"localhost\",\"port\":6379}";
+        RedisCacheResourceConfiguration cfg = readConfiguration(json);
+
+        assertThat(cfg.getHost()).isEqualTo("localhost");
+        assertThat(cfg.getPort()).isEqualTo(6379);
+    }
+
+    @Test
+    void should_use_legacy_standalone_host_when_top_level_host_is_null_in_any_order() throws Exception {
+        for (String json : inBothOrders("\"host\":null", "{\"host\":\"r.example\",\"port\":6380}")) {
+            RedisCacheResourceConfiguration cfg = readConfiguration(json);
+            assertThat(cfg.getHost()).as(json).isEqualTo("r.example");
+        }
+    }
+
+    @Test
+    void should_use_legacy_standalone_port_when_top_level_port_is_null_in_any_order() throws Exception {
+        for (String json : inBothOrders("\"port\":null", "{\"host\":\"r.example\",\"port\":6380}")) {
+            RedisCacheResourceConfiguration cfg = readConfiguration(json);
+            assertThat(cfg.getPort()).as(json).isEqualTo(6380);
+        }
+    }
+
+    @Test
+    void should_keep_default_port_when_top_level_port_is_null_without_legacy_standalone() throws Exception {
+        RedisCacheResourceConfiguration cfg = readConfiguration("{\"port\":null}");
+
+        assertThat(cfg.getPort()).isEqualTo(6379);
+    }
+
+    @Test
+    void should_keep_default_host_and_serialize_when_top_level_host_is_null_without_legacy_standalone() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        RedisCacheResourceConfiguration cfg = mapper.readValue("{\"host\":null}", RedisCacheResourceConfiguration.class);
+
+        assertThat(cfg.getHost()).isEqualTo("localhost");
+        assertThat(mapper.readTree(mapper.writeValueAsString(cfg)).at("/standalone/host").asText()).isEqualTo("localhost");
+    }
+
+    @Test
+    void should_use_legacy_standalone_host_when_top_level_host_is_blank_in_any_order() throws Exception {
+        for (String blank : List.of("", " ")) {
+            for (String json : inBothOrders("\"host\":\"" + blank + "\"", "{\"host\":\"r.example\"}")) {
+                assertThat(readConfiguration(json).getHost()).as(json).isEqualTo("r.example");
+            }
+        }
+    }
+
+    @Test
+    void should_ignore_legacy_standalone_port_outside_int_range() throws Exception {
+        RedisCacheResourceConfiguration cfg = readConfiguration(
+            "{\"standalone\":{\"host\":\"r.example\",\"port\":4294967296},\"port\":6379}"
+        );
+
+        assertThat(cfg.getHost()).isEqualTo("r.example");
+        assertThat(cfg.getPort()).isEqualTo(6379);
+    }
+
+    @Test
+    void should_ignore_blank_legacy_standalone_host_in_any_order() throws Exception {
+        for (String blank : List.of("", "  ")) {
+            for (String json : inBothOrders("\"host\":\"localhost\"", "{\"host\":\"" + blank + "\"}")) {
+                RedisCacheResourceConfiguration cfg = readConfiguration(json);
+                assertThat(cfg.getHost()).as(json).isEqualTo("localhost");
+            }
+        }
+    }
+
+    @Test
+    void should_keep_resolved_host_and_port_through_a_serialization_round_trip() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        String json = "{\"standalone\":{\"enabled\":true,\"host\":\"r.example\",\"port\":6380},\"host\":\"localhost\",\"port\":6379}";
+        RedisCacheResourceConfiguration cfg = mapper.readValue(json, RedisCacheResourceConfiguration.class);
+
+        RedisCacheResourceConfiguration copy = mapper.readValue(mapper.writeValueAsString(cfg), RedisCacheResourceConfiguration.class);
+
+        assertThat(copy.getHost()).isEqualTo("r.example");
+        assertThat(copy.getPort()).isEqualTo(6380);
+    }
+
+    @Test
+    void should_connect_to_legacy_standalone_host_once_validation_fills_defaults() throws Exception {
+        String json =
+            "{\"useSsl\":false,\"standalone\":{\"enabled\":true,\"host\":\"r.example\",\"port\":6380}," +
+            "\"host\":\"localhost\",\"port\":6379}";
+        RedisCacheResource resource = underTest(readConfiguration(json));
+        resource.start();
+
+        RedisClientOptions options = redisClientOptions(resource);
+        assertThat(options.getHost()).isEqualTo("r.example");
+        assertThat(options.getPort()).isEqualTo(6380);
+
+        resource.stop();
+    }
+
+    @Test
     void should_honor_legacy_sentinel_mode_flag_regardless_of_property_order() throws Exception {
         // sentinelMode BEFORE sentinel in the JSON — the transient legacy flag survives
         // even if Jackson later replaces the sentinel object.
         String jsonModeFirst =
             "{\"sentinelMode\":true,\"sentinel\":{\"masterId\":\"m1\"," + "\"nodes\":[{\"host\":\"s1\",\"port\":26379}]}}";
-        RedisCacheResourceConfiguration cfgModeFirst = new ObjectMapper().readValue(jsonModeFirst, RedisCacheResourceConfiguration.class);
+        RedisCacheResourceConfiguration cfgModeFirst = readConfiguration(jsonModeFirst);
         assertThat(cfgModeFirst.isSentinelEnabled()).isTrue();
 
         // sentinelMode AFTER sentinel — also works.
         String jsonModeLast =
             "{\"sentinel\":{\"masterId\":\"m1\",\"nodes\":[{\"host\":\"s1\",\"port\":26379}]}," + "\"sentinelMode\":true}";
-        RedisCacheResourceConfiguration cfgModeLast = new ObjectMapper().readValue(jsonModeLast, RedisCacheResourceConfiguration.class);
+        RedisCacheResourceConfiguration cfgModeLast = readConfiguration(jsonModeLast);
         assertThat(cfgModeLast.isSentinelEnabled()).isTrue();
     }
 
@@ -462,14 +582,14 @@ class RedisCacheResourceTest {
         // Deserialization must not fail with unknown/legacy fields; pool settings now live in
         // gravitee.yml, not on the per-resource config.
         String json = "{\"maxTotal\":200,\"maxPoolSize\":999,\"connectTimeout\":7777}";
-        RedisCacheResourceConfiguration cfg = new ObjectMapper().readValue(json, RedisCacheResourceConfiguration.class);
+        RedisCacheResourceConfiguration cfg = readConfiguration(json);
         assertThat(cfg).isNotNull();
     }
 
     @Test
     void should_ignore_legacy_boolean_ssl_and_keep_useSsl_on_deserialization() throws Exception {
         String json = "{\"useSsl\":true,\"ssl\":true}";
-        RedisCacheResourceConfiguration cfg = new ObjectMapper().readValue(json, RedisCacheResourceConfiguration.class);
+        RedisCacheResourceConfiguration cfg = readConfiguration(json);
 
         assertThat(cfg).isNotNull();
         assertThat(cfg.isUseSsl()).isTrue();
@@ -479,7 +599,7 @@ class RedisCacheResourceTest {
     @Test
     void should_deserialize_ssl_object_normally() throws Exception {
         String json = "{\"ssl\":{\"trustAll\":true}}";
-        RedisCacheResourceConfiguration cfg = new ObjectMapper().readValue(json, RedisCacheResourceConfiguration.class);
+        RedisCacheResourceConfiguration cfg = readConfiguration(json);
 
         assertThat(cfg).isNotNull();
         assertThat(cfg.getSsl()).isNotNull();
@@ -489,7 +609,7 @@ class RedisCacheResourceTest {
     @Test
     void should_validate_server_certificate_when_ssl_object_omits_trust_settings() throws Exception {
         String json = "{\"useSsl\":true,\"ssl\":{}}";
-        RedisCacheResourceConfiguration cfg = new ObjectMapper().readValue(json, RedisCacheResourceConfiguration.class);
+        RedisCacheResourceConfiguration cfg = readConfiguration(json);
 
         assertThat(cfg.getSsl().isTrustAll()).isFalse();
         assertThat(cfg.getSsl().isHostnameVerifier()).isTrue();
@@ -500,6 +620,23 @@ class RedisCacheResourceTest {
         hp.setHost(host);
         hp.setPort(port);
         return hp;
+    }
+
+    private static List<String> inBothOrders(String topLevelFields, String standalone) {
+        return List.of(
+            "{" + topLevelFields + ",\"standalone\":" + standalone + "}",
+            "{\"standalone\":" + standalone + "," + topLevelFields + "}"
+        );
+    }
+
+    private static RedisCacheResourceConfiguration readConfiguration(String json) throws JsonProcessingException {
+        return new ObjectMapper().readValue(json, RedisCacheResourceConfiguration.class);
+    }
+
+    private static RedisClientOptions redisClientOptions(RedisCacheResource resource) throws ReflectiveOperationException {
+        Field optionsField = RedisCacheResource.class.getDeclaredField("redisClientOptions");
+        optionsField.setAccessible(true);
+        return (RedisClientOptions) optionsField.get(resource);
     }
 
     private static String asSecretEL(String password) {
