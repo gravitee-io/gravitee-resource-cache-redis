@@ -167,6 +167,42 @@ You can configure the resource with the following options :
 }
 ----
 
+=== Legacy standalone connection
+
+API definitions created before APIM 4.12 store the Redis host and port under a nested `standalone` object instead of the top-level `host` and `port`.
+The resource form shows them in the *Legacy standalone connection* section, and saving the resource keeps them.
+
+|===
+|Property |Required |Description |Type |Default |EL Support| Secret Support
+
+.^|standalone.host
+^.^|-
+|The legacy host of the instance. Used while the top-level `host` is `localhost` (its default), blank or missing. A blank value is ignored.
+^.^|string
+^.^|
+^.^|X
+^.^|-
+
+.^|standalone.port
+^.^|-
+|The legacy port of the instance. Used while the top-level `port` is `6379` (its default) or missing. A value outside the integer range is ignored.
+^.^|integer
+^.^|
+^.^|-
+^.^|-
+
+|===
+
+A top-level `host` or `port` other than its default always wins over the legacy value.
+To connect to `localhost:6379` on purpose, remove the `standalone` object.
+
+=== SSL options after editing a legacy configuration
+
+A configuration with `useSsl: true` and no `ssl` object connects without validating the Redis server certificate (`trustAll: true`, `hostnameVerifier: false`).
+Saving such a resource from the Console writes the SSL options with their form defaults: `trustAll: false` and `hostnameVerifier: true`.
+From then on, the gateway validates the server certificate and the host name.
+If the Redis server uses a self-signed certificate, set *Trust all* in the SSL options (or configure a trust store) after the edit, then redeploy the API.
+
 === Sentinel configuration
 
 |===

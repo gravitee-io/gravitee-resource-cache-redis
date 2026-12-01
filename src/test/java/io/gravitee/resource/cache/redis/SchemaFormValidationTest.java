@@ -24,6 +24,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.BooleanNode;
 import io.gravitee.json.validation.InvalidJsonException;
 import io.gravitee.json.validation.JsonSchemaValidatorImpl;
+import io.gravitee.resource.cache.redis.configuration.RedisCacheResourceConfiguration;
 import java.io.InputStream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -96,5 +97,37 @@ class SchemaFormValidationTest {
     @Test
     void should_reject_ssl_of_another_type() {
         assertThatThrownBy(() -> validator.validate(schema, "{\"ssl\":\"yes\"}")).isInstanceOf(InvalidJsonException.class);
+    }
+
+    @Test
+    void should_keep_legacy_standalone_connection_once_validation_fills_defaults() throws Exception {
+        String validated = validator.validate(schema, "{\"standalone\":{\"enabled\":true,\"host\":\"r.example\",\"port\":6380}}");
+        JsonNode validatedNode = MAPPER.readTree(validated);
+        assertThat(validatedNode.path("host").asText()).as("validator fills the top-level default").isEqualTo("localhost");
+        assertThat(validatedNode.path("port").asInt()).as("validator fills the top-level default").isEqualTo(6379);
+
+        RedisCacheResourceConfiguration cfg = MAPPER.readValue(validated, RedisCacheResourceConfiguration.class);
+        assertThat(cfg.getHost()).isEqualTo("r.example");
+        assertThat(cfg.getPort()).isEqualTo(6380);
+    }
+
+    @Test
+    void should_offer_legacy_standalone_host_and_port_without_defaults() throws Exception {
+        JsonNode standalone = MAPPER.readTree(schema).at("/properties/standalone");
+
+        assertThat(standalone.path("title").asText()).isNotBlank();
+        assertThat(standalone.at("/properties/host/type").asText()).isEqualTo("string");
+        assertThat(standalone.at("/properties/host/gioConfig/el").asBoolean())
+            .as("legacy host supports EL like the top-level host")
+            .isTrue();
+        assertThat(standalone.at("/properties/port/type").asText()).isEqualTo("integer");
+        assertThat(standalone.findValues("default")).isEmpty();
+    }
+
+    @Test
+    void should_not_add_legacy_standalone_to_a_new_configuration() throws Exception {
+        JsonNode validated = MAPPER.readTree(validator.validate(schema, "{\"host\":\"r.example\"}"));
+
+        assertThat(validated.has("standalone")).isFalse();
     }
 }

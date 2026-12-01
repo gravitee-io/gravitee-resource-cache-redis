@@ -43,10 +43,12 @@ import lombok.Setter;
 public class RedisCacheResourceConfiguration implements ResourceConfiguration {
 
     private static final ObjectMapper SSL_MAPPER = new ObjectMapper();
+    private static final String DEFAULT_HOST = "localhost";
+    private static final int DEFAULT_PORT = 6379;
 
     // Redis connection fields (aligned with RedisClientOptions shape)
-    private String host = "localhost";
-    private int port = 6379;
+    private String host = DEFAULT_HOST;
+    private int port = DEFAULT_PORT;
 
     @Secret(FieldKind.PASSWORD)
     private String password;
@@ -72,20 +74,63 @@ public class RedisCacheResourceConfiguration implements ResourceConfiguration {
     private transient boolean legacySentinelMode;
 
     /**
+     * Legacy {@code standalone.host} / {@code standalone.port}, captured on deserialization so they
+     * win over a top-level value that only holds the default, regardless of property order.
+     */
+    @JsonIgnore
+    private transient String legacyStandaloneHost;
+
+    @JsonIgnore
+    private transient Integer legacyStandalonePort;
+
+    /**
      * Backward compatibility: old API definitions store host/port under a nested
-     * {@code "standalone"} object. Extract them into the flat fields.
+     * {@code "standalone"} object. Extract them into the flat fields, unless the top-level
+     * field holds a value other than the default. Schema validation fills the top-level
+     * defaults on a legacy configuration, so a default or missing top-level value never hides
+     * the legacy one. A blank top-level host counts as missing. A blank legacy host, or a legacy port
+     * outside the int range, is ignored.
      */
     @JsonSetter("standalone")
     public void setStandalone(Map<String, Object> standalone) {
         if (standalone == null) {
             return;
         }
-        if (standalone.get("host") instanceof String s) {
-            this.host = s;
+        if (standalone.get("host") instanceof String s && !s.isBlank()) {
+            this.legacyStandaloneHost = s;
+            if (isUnsetHost(this.host)) {
+                this.host = s;
+            }
         }
-        if (standalone.get("port") instanceof Number n) {
-            this.port = n.intValue();
+        if (standalone.get("port") instanceof Integer n) {
+            this.legacyStandalonePort = n;
+            if (isUnsetPort(this.port)) {
+                this.port = n;
+            }
         }
+    }
+
+    @JsonSetter("host")
+    private void readHost(String host) {
+        if (legacyStandaloneHost != null && isUnsetHost(host)) {
+            this.host = legacyStandaloneHost;
+        } else {
+            this.host = host == null ? DEFAULT_HOST : host;
+        }
+    }
+
+    private static boolean isUnsetHost(String host) {
+        return host == null || host.isBlank() || DEFAULT_HOST.equals(host);
+    }
+
+    @JsonSetter("port")
+    private void readPort(Integer port) {
+        int value = port == null ? DEFAULT_PORT : port;
+        this.port = legacyStandalonePort != null && isUnsetPort(value) ? legacyStandalonePort : value;
+    }
+
+    private static boolean isUnsetPort(int port) {
+        return port == DEFAULT_PORT;
     }
 
     /**
