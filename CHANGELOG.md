@@ -1,3 +1,10 @@
+## [5.0.3](https://github.com/gravitee-io/gravitee-resource-cache-redis/compare/5.0.2...5.0.3) (2026-12-02)
+
+
+### Bug Fixes
+
+* **redis-cache:** keep the legacy standalone host and port on save and at runtime ([b1d5888](https://github.com/gravitee-io/gravitee-resource-cache-redis/commit/b1d58888b5d70250574a8bf8fdad8f5e621f44d1))
+
 ## [5.0.2](https://github.com/gravitee-io/gravitee-resource-cache-redis/compare/5.0.1...5.0.2) (2026-11-27)
 
 
